@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { discoverOwnerPodcasts, verifyOwnerPodcast } from "./owner-podcast";
-import { extractLeaders } from "./founder-footprint";
+import { extractLeaders, ownerHostedPodcastPoints } from "./founder-footprint";
 
 const name="Aaron Parkinson";
 const id=1541259176;
@@ -49,4 +49,14 @@ test("rejects wrong names, episode links, mismatched show IDs and unrelated redi
 test("no credit from an episode, search text without show metadata, or inaccessible directory",async()=>{
  assert.equal(verifyOwnerPodcast(name,row,{body:'<article>Aaron Parkinson hosts a different podcast.</article>',finalUrl:uri}),null);
  assert.deepEqual(await discoverOwnerPodcasts(name,async()=>{throw new Error("not available");}),[]);
+});
+
+test("a verified off-brand co-hosted show earns 3/10 presence once, without sponsorship or stacking",()=>{
+ const verified=verifyOwnerPodcast(name,row,{body:a2,finalUrl:uri});
+ assert.ok(verified);
+ assert.equal(ownerHostedPodcastPoints([verified])/1.5*10,3);
+ assert.equal(ownerHostedPodcastPoints([verified,verified]),0.45);
+ assert.equal(ownerHostedPodcastPoints([]),0);
+ const wrong=verifyOwnerPodcast("Different Person",row,{body:a2,finalUrl:uri});
+ assert.equal(wrong,null);
 });

@@ -145,3 +145,8 @@ export function leadershipPodcastPoints(show:PodcastEvidence,now=Date.now()):num
  if(age!==null&&age>365*86400000)points=Math.min(points,0.45);
  return Math.min(1.5,points);
 }
+
+/** Verified show-level hosting establishes leadership presence, not cadence or ownership. */
+export function ownerHostedPodcastPoints(shows: readonly OwnerPodcast[]): number {
+ return shows.some(show => !!show.id && (show.role === 'host' || show.role === 'co-host')) ? 0.45 : 0;
+}

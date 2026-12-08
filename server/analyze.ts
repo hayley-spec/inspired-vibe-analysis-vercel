@@ -12,7 +12,7 @@ import net from "node:net";
 import { discoverCompanySocial, readVerifiedCompanyMetrics, searchCompanySocial, socialPresencePoints, type CompanySocialProfile, type CompanySocialSearch } from "./company-social";
 import { discoverOwnerPodcasts, personKey } from "./owner-podcast";
 import { discoverFirstPartyPodcast, type FirstPartyPodcast } from "./first-party-podcast";
-import { discoverFounderFootprint, leadershipPodcastPoints, type FounderFootprint } from "./founder-footprint";
+import { discoverFounderFootprint, leadershipPodcastPoints, ownerHostedPodcastPoints, type FounderFootprint } from "./founder-footprint";
 import { collectEvidenceTrace } from "./evidence-adapter";
 import type { EvidenceDiscoveryResult } from "./evidence-discovery";
 import { discover, readableText, pageLinks, type SocialEvidence, type Source } from "./discovery";
@@ -818,12 +818,25 @@ export async function analyze(inputUrl: string, socialLinks: SocialLinks = {}, s
     podPos.push(`a podcast hub on ${person.name}'s corroborated personal website`);
     podEv.push(`Leadership-associated podcast: ${show.url}; personal-site association: ${show.sourceUrl}; company role: ${person.sourceUrl}. Company ownership and brand lift are not established. ${show.note}`);
   }
-  podPts = Math.max(0, Math.min(1.5, podPts));
-  if (founderFootprint.people.some(person => person.hostedPodcasts?.length)) {
-    // Evidence only. An independently branded personal show does not add company points.
-    podPos.push("a show with a verified leadership host credit");
-    podNeg.length = 0;
+  const ownerShows = new Map<string, {show: NonNullable<FounderFootprint["people"][number]["hostedPodcasts"]>[number]; people: Set<string>}>();
+  for (const person of founderFootprint.people) for (const show of person.hostedPodcasts ?? []) {
+    if (!ownerShows.has(show.id)) ownerShows.set(show.id, {show, people: new Set<string>()});
+    ownerShows.get(show.id)!.people.add(person.name);
   }
+  if (ownerShows.size) {
+    // Same rule on both sides. A verified show-level role is enough to count presence.
+    // These points never stack with other shows or a stronger website/feed score.
+    podPts = Math.max(podPts, ownerHostedPodcastPoints([...ownerShows.values()].map(x=>x.show)));
+    podNeg.length = 0;
+    // Remove the web-only negative now that independent directory evidence exists.
+    const notVerified = podEv.indexOf("Podcast ownership or appearances not verified in the pages read");
+    if (notVerified >= 0) podEv.splice(notVerified, 1);
+    for (const {show, people} of ownerShows.values()) {
+      podPos.push(`${show.title} (verified leadership host credit)`);
+      podEv.push(`Owner-led podcast presence: ${show.title} (${show.url}), hosted or co-hosted by ${[...people].join(", ")}. No ownership, publishing cadence or audience size is inferred.`);
+    }
+  }
+  podPts = Math.max(0, Math.min(1.5, podPts));
   const podSummary = summarize(podPos, podNeg, "No podcast was verified in the sources checked.");
 
   /* ================================================================
