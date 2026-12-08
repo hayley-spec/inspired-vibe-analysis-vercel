@@ -35,7 +35,7 @@ function verifiedShow(page: Page): FirstPartyPodcast | null {
   return { title, hosts: names, url: page.url };
 }
 
-/** Independently verified report evidence. Never feeds the existing scoring rubric. */
+/** Verify a dedicated show linked from the company’s own website. */
 export async function discoverFirstPartyPodcast(home: Page, pages: Page[], read: Read): Promise<FirstPartyPodcast | null> {
   const site = siteKey(home.url);
   if (!site) return null;
@@ -62,4 +62,41 @@ export async function discoverFirstPartyPodcast(home: Page, pages: Page[], read:
     return verifiedShow({ url: u.url, html: r.body });
   }));
   return checks.find(show => show?.hosts.length) ?? checks.find(show => show !== null) ?? null;
+}
+
+/** Read only show-level listing metadata and dated records explicitly typed as episodes. */
+export function podcastListingStats(html:string, now=Date.now()): {episodes:number|null;latestEpisode:string|null} {
+ const schema=html.match(/<script\b(?=[^>]*\bid=["']?schema:show(?:["']|\s|>))[^>]*>([\s\S]*?)<\/script>/i)?.[1];
+ let total:number|null=null;
+ const trusted=(n:unknown)=>{const k=typeof n==="number"?n:typeof n==="string"&&/^\d{1,5}$/.test(n)?Number(n):NaN; return Number.isSafeInteger(k)&&k>0&&k<=50000?k:null;};
+ const dates:number[]=[];
+ const add=(d:unknown)=>{if(typeof d!=="string"||!/^\d{4}-\d{2}-\d{2}/.test(d))return;const t=Date.parse(d);if(Number.isFinite(t)&&t<=now)dates.push(t);};
+ if(schema)try{
+  const m=JSON.parse(schema);
+  if(["PodcastSeries","CreativeWorkSeries"].includes(m["@type"])){
+   total=trusted(m.numberOfEpisodes);
+   for (const e of [m.episode,m.hasPart].flat().filter(Boolean).slice(0,150))
+     if(e["@type"]==="PodcastEpisode")add(e.datePublished);
+  }
+ }catch{}
+ // Apple show information can be exposed in labeled rows instead of schema.
+ const visible=cleanText(html);
+ const info=visible.match(/\b(?:Years Active|Years active)\s+(?:19|20)\d\d(?:\s*[-–—]\s*(?:19|20)\d\d)?\s+Episodes\s+([0-9]{1,5})\s+(?:Rating|Copyright|Show Website)\b/);
+ if(total===null&&info)total=trusted(info[1]);
+ // Some Apple show pages expose dates as time tags adjacent to episode content.
+ for (const card of html.matchAll(/<article\b[^>]*>([\s\S]{1,20000}?)<\/article>/gi)){
+  if(!/data-testid=["']episode-content__summary["']/i.test(card[1])||!/\/podcast\/[^"']+\?i=\d+/i.test(card[1]))continue;
+  const date=card[1].match(/<time\b[^>]*\bdatetime=["']([^"']+)["']/i)?.[1];add(date);
+ }
+ return {episodes:total,latestEpisode:dates.length?new Date(Math.max(...dates)).toISOString():null};
+}
+
+export function companyPodcastPoints(show:FirstPartyPodcast|null, metrics:ReturnType<typeof podcastListingStats>,now=Date.now()):number{
+ if(!show)return 0;
+ const eps=metrics.episodes??0;
+ const inventory=eps>=25?0.3:eps>=5?0.15:0;
+ const age=metrics.latestEpisode?(now-Date.parse(metrics.latestEpisode))/86400000:Infinity;
+ // Unknown cadence adds no bonus; it is not a reason to erase a verified archive.
+ const recent=age>=0&&age<=90?0.3:age>90&&age<=365?0.15:0;
+ return Math.min(1.5,0.9+inventory+recent);
 }

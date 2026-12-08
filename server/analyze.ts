@@ -9,9 +9,9 @@
  */
 
 import net from "node:net";
-import { discoverCompanySocial, readVerifiedCompanyMetrics, searchCompanySocial, socialPresencePoints, type CompanySocialProfile, type CompanySocialSearch } from "./company-social";
+import { discoverPodcastListing, extractCompanySocial, readVerifiedCompanyMetrics, searchCompanySocial, socialPresencePoints, type CompanySocialProfile, type CompanySocialSearch } from "./company-social";
 import { discoverOwnerPodcasts, personKey } from "./owner-podcast";
-import { discoverFirstPartyPodcast, type FirstPartyPodcast } from "./first-party-podcast";
+import { discoverFirstPartyPodcast, podcastListingStats, companyPodcastPoints, type FirstPartyPodcast } from "./first-party-podcast";
 import { discoverFounderFootprint, leadershipPodcastPoints, ownerHostedPodcastPoints, type FounderFootprint } from "./founder-footprint";
 import { collectEvidenceTrace } from "./evidence-adapter";
 import type { EvidenceDiscoveryResult } from "./evidence-discovery";
@@ -472,7 +472,9 @@ export async function analyze(inputUrl: string, socialLinks: SocialLinks = {}, s
     searchOwnersActivity(ownerNames, companyName, domain, discovery.pages, grab),
     discoverFirstPartyPodcast(initial[0], discovery.pages, grab).catch(() => null),
   ]);
-  const verifiedCompanySocial = discoverCompanySocial(firstPartyPodcast, home.finalUrl, companyName, discovery.pages, grab).catch(() => []);
+  const verifiedListing = discoverPodcastListing(firstPartyPodcast, home.finalUrl, discovery.pages, grab).catch(() => null);
+  const verifiedCompanySocial = verifiedListing.then(listing => listing 
+    ? extractCompanySocial(listing.html, listing.url, [companyName, domain.split(".")[0]]) : []);
 
   pagesScanned = discovery.pages.length;
   // Public social HTML is not mixed into company content: recommendations on those pages
@@ -817,6 +819,18 @@ export async function analyze(inputUrl: string, socialLinks: SocialLinks = {}, s
     podNeg.length = 0;
     podPos.push(`a podcast hub on ${person.name}'s corroborated personal website`);
     podEv.push(`Leadership-associated podcast: ${show.url}; personal-site association: ${show.sourceUrl}; company role: ${person.sourceUrl}. Company ownership and brand lift are not established. ${show.note}`);
+  }
+  if (firstPartyPodcast) {
+    const listing = await verifiedListing;
+    const stats = listing ? podcastListingStats(listing.html) : {episodes:null,latestEpisode:null};
+    podPts = Math.max(podPts, companyPodcastPoints(firstPartyPodcast,stats));
+    podNeg.length = 0;
+    const notVerified = podEv.indexOf("Podcast ownership or appearances not verified in the pages read");
+    if (notVerified >= 0) podEv.splice(notVerified, 1);
+    podPos.push(`${firstPartyPodcast.title} (verified, linked from the company site)`);
+    podEv.push(`Company-linked podcast: ${firstPartyPodcast.title} (${firstPartyPodcast.url}).`);
+    if (listing && stats.episodes !== null) podEv.push(`Matching publisher listing reports ${stats.episodes} published episodes: ${listing.url}.`);
+    podEv.push(stats.latestEpisode ? `Latest verified episode date: ${stats.latestEpisode.slice(0,10)}.` : "No publishing-recency bonus: episode date was not verified from the listing.");
   }
   const ownerShows = new Map<string, {show: NonNullable<FounderFootprint["people"][number]["hostedPodcasts"]>[number]; people: Set<string>}>();
   for (const person of founderFootprint.people) for (const show of person.hostedPodcasts ?? []) {

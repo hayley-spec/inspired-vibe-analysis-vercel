@@ -89,22 +89,29 @@ export function extractCompanySocial(html: string, sourceUrl: string, brandAlias
   });
 }
 
-export async function discoverCompanySocial(show: FirstPartyPodcast | null, companyUrl: string, companyName: string, pages: Page[], read: Read): Promise<CompanySocialProfile[]> {
-  if (!show) return [];
+export type VerifiedPodcastListing = {url:string;html:string};
+
+export async function discoverPodcastListing(show: FirstPartyPodcast | null, companyUrl: string, pages: Page[], read: Read): Promise<VerifiedPodcastListing | null> {
+  if (!show) return null;
   const page = pages.find(p => p.url.replace(/\/$/, "") === show.url.replace(/\/$/, ""));
   const hostOf = (url: string) => new URL(url).hostname.replace(/^www\./, "");
-  if (hostOf(show.url) !== hostOf(companyUrl)) return [];
+  if (hostOf(show.url) !== hostOf(companyUrl)) return null;
   const showResponse = page ? null : await read(show.url, 4500);
-  if (!page && (!showResponse?.ok || hostOf(showResponse.finalUrl) !== hostOf(companyUrl))) return [];
+  if (!page && (!showResponse?.ok || hostOf(showResponse.finalUrl) !== hostOf(companyUrl))) return null;
   const showHtml = page?.html ?? showResponse!.body;
   const main = showHtml.match(/<main\b[^>]*>([\s\S]*?)<\/main>/i)?.[1] ?? showHtml;
   const listing = pageLinks(main, show.url).find(url => appleShowId(url));
-  if (!listing) return [];
+  if (!listing) return null;
   const response = await read(listing, 5000);
-  if (!response.ok || appleShowId(response.finalUrl) !== appleShowId(listing)) return [];
+  if (!response.ok || appleShowId(response.finalUrl) !== appleShowId(listing)) return null;
   const title = visible(response.body.match(/<h1\b[^>]*>([\s\S]{1,350}?)<\/h1>/i)?.[1] ?? "");
-  if (!title || key(title) !== key(show.title)) return [];
-  return extractCompanySocial(response.body, response.finalUrl, [companyName, hostOf(companyUrl).split(".")[0]]);
+  if (!title || key(title) !== key(show.title)) return null;
+  return { url: response.finalUrl, html: response.body };
+}
+
+export async function discoverCompanySocial(show: FirstPartyPodcast | null, companyUrl: string, companyName: string, pages: Page[], read: Read): Promise<CompanySocialProfile[]> {
+  const listing=await discoverPodcastListing(show,companyUrl,pages,read);
+  return listing ? extractCompanySocial(listing.html,listing.url,[companyName,new URL(companyUrl).hostname.replace(/^www\./,"").split(".")[0]]) : [];
 }
 
 /** Only count public metrics from the same verified company profile; missing counts remain unknown. */
